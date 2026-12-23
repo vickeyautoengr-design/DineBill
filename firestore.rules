@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'vickeyautoengr@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidSettings(data) {
+      return data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 80 &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+             (!('receiptFooter' in data) || (data.receiptFooter is string && data.receiptFooter.size() <= 120)) &&
+             data.nextBillNumber is int && data.nextBillNumber >= 1 && data.nextBillNumber <= 10000000 &&
+             data.menuSeeded is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMenuItem(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.pricePaise is int && data.pricePaise >= 1 && data.pricePaise <= 10000000 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.available is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBill(data) {
+      return data.billNumber is int && data.billNumber >= 1 && data.billNumber <= 10000000 &&
+             data.billCode is string && data.billCode.size() >= 1 && data.billCode.size() <= 24 &&
+             data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.displayTime is string && data.displayTime.size() >= 1 && data.displayTime.size() <= 24 &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+             data.items[0] is map &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 10000 &&
+             data.subtotalPaise is int && data.subtotalPaise >= 1 && data.subtotalPaise <= 100000000 &&
+             data.grandTotalPaise is int && data.grandTotalPaise >= 1 && data.grandTotalPaise <= 100000000 &&
+             data.grandTotalPaise == data.subtotalPaise &&
+             data.paymentMethod is string && (data.paymentMethod == 'CASH' || data.paymentMethod == 'UPI') &&
+             data.paymentStatus is string && data.paymentStatus == 'PAID' &&
+             data.cashReceivedPaise is int && data.cashReceivedPaise >= 0 && data.cashReceivedPaise <= 100000000 &&
+             data.balanceReturnedPaise is int && data.balanceReturnedPaise >= 0 && data.balanceReturnedPaise <= 100000000 &&
+             (
+               (data.paymentMethod == 'CASH' &&
+                data.cashReceivedPaise >= data.grandTotalPaise &&
+                data.balanceReturnedPaise == data.cashReceivedPaise - data.grandTotalPaise) ||
+               (data.paymentMethod == 'UPI' &&
+                data.cashReceivedPaise == 0 &&
+                data.balanceReturnedPaise == 0)
+             ) &&
+             (!('upiReference' in data) || (data.upiReference is string && data.upiReference.size() <= 60)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidShopLicense(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             data.deviceIdHash is string && (
+               (data.deviceIdHash.size() == 64 && data.deviceIdHash.matches('^[a-f0-9]{64}$')) ||
+               data.deviceIdHash.size() == 0
+             ) &&
+             data.deviceLabel is string && data.deviceLabel.size() <= 80 &&
+             data.plan is string && (data.plan == 'TRIAL' || data.plan == 'OFFLINE' || data.plan == 'SUBSCRIPTION') &&
+             data.status is string && (data.status == 'ACTIVE' || data.status == 'SUSPENDED' || data.status == 'EXPIRED') &&
+             data.trialEndsAtMillis is int && data.trialEndsAtMillis >= 1000000000000 && data.trialEndsAtMillis <= 4102444800000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Shop License & Single-Device Activation Registry ---
+    match /shops/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      // Shops can only self-register as TRIAL + ACTIVE locked to their current device hash.
+      // Only Admin can upgrade to OFFLINE / SUBSCRIPTION, suspend, or reset device lock.
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'email', 'displayName', 'shopName', 'phone',
+                         'deviceIdHash', 'deviceLabel', 'plan', 'status',
+                         'trialEndsAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'email', 'displayName', 'shopName', 'phone',
+                         'deviceIdHash', 'deviceLabel', 'plan', 'status',
+                         'trialEndsAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidShopLicense(incoming()) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       request.auth.token.email_verified == true &&
+                       incoming().email == request.auth.token.email &&
+                       incoming().plan == 'TRIAL' &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().deviceIdHash.size() == 64 &&
+                       incoming().trialEndsAtMillis <= request.time.toMillis() + (8 * 86400000);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidShopLicense(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'email', 'displayName', 'shopName', 'phone',
+                         'deviceIdHash', 'deviceLabel', 'plan', 'status',
+                         'trialEndsAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (
+                         // Admin full management (upgrade plan, suspend/activate, reset device)
+                         isAdmin() ||
+                         // Shop owner: update contact info only (cannot change plan, status, or device lock)
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['shopName', 'phone', 'updatedAt'])) ||
+                         // Shop owner: claim device slot ONLY after admin cleared deviceIdHash to ''
+                         (isOwner(userId) &&
+                          existing().deviceIdHash == '' &&
+                          incoming().deviceIdHash.size() == 64 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['deviceIdHash', 'deviceLabel', 'updatedAt']))
+                       );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- Owner-Isolated Collections ---
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       incoming().keys().hasAll(['restaurantName', 'nextBillNumber', 'menuSeeded', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['restaurantName', 'address', 'phone', 'receiptFooter', 'nextBillNumber', 'menuSeeded', 'createdAt', 'updatedAt']) &&
+                       isValidSettings(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       isValidSettings(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['restaurantName', 'address', 'phone', 'receiptFooter', 'nextBillNumber', 'menuSeeded', 'createdAt', 'updatedAt']) &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['restaurantName', 'address', 'phone', 'receiptFooter', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['nextBillNumber', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['menuSeeded', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['restaurantName', 'address', 'phone', 'receiptFooter', 'nextBillNumber', 'menuSeeded', 'updatedAt'])
+                       );
+
+      allow delete: if false;
+    }
+
+    match /users/{userId}/menuItems/{itemId} {
+      allow get: if isOwner(userId) && isValidId(itemId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       incoming().keys().hasAll(['name', 'pricePaise', 'category', 'available', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'pricePaise', 'category', 'available', 'createdAt', 'updatedAt']) &&
+                       isValidMenuItem(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       isValidMenuItem(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pricePaise', 'category', 'available', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/bills/{billId} {
+      allow get: if isOwner(userId) && isValidId(billId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(billId) &&
+                       incoming().keys().hasAll([
+                         'billNumber', 'billCode', 'dateKey', 'monthKey', 'displayTime',
+                         'items', 'itemCount', 'subtotalPaise', 'grandTotalPaise',
+                         'paymentMethod', 'paymentStatus', 'cashReceivedPaise',
+                         'balanceReturnedPaise', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'billNumber', 'billCode', 'dateKey', 'monthKey', 'displayTime',
+                         'items', 'itemCount', 'subtotalPaise', 'grandTotalPaise',
+                         'paymentMethod', 'paymentStatus', 'cashReceivedPaise',
+                         'balanceReturnedPaise', 'upiReference', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBill(incoming());
+
+      // Paid bills are immutable terminal financial records
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

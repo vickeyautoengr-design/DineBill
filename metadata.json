@@ -1,0 +1,6 @@
+{
+  "name": "DineBill",
+  "description": "Simple restaurant billing, menu management, cash and UPI payments, printable receipts, and daily/monthly sales reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,125 @@
+{
+  "entities": {
+    "RestaurantSettings": {
+      "title": "Restaurant Settings",
+      "description": "Per-owner restaurant identity, receipt footer, and bill sequence counter.",
+      "type": "object",
+      "properties": {
+        "restaurantName": { "type": "string", "description": "Display name printed on receipts (1-80 chars)." },
+        "address": { "type": "string", "description": "Optional restaurant address printed on receipts." },
+        "phone": { "type": "string", "description": "Optional contact phone printed on receipts." },
+        "receiptFooter": { "type": "string", "description": "Optional thank-you line printed on receipts." },
+        "nextBillNumber": { "type": "integer", "description": "Next sequential bill number (>= 1)." },
+        "menuSeeded": { "type": "boolean", "description": "Whether initial sample menu items have been seeded once." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["restaurantName", "nextBillNumber", "menuSeeded", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "Menu Item",
+      "description": "Food or beverage item sold by the restaurant.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Item name (1-60 chars)." },
+        "pricePaise": { "type": "integer", "description": "Unit price in Indian paise (e.g. 5000 = Rs 50.00)." },
+        "category": { "type": "string", "description": "Food category such as Tiffin, Meals, Bread, Beverages, Snacks." },
+        "available": { "type": "boolean", "description": "Whether the item is currently available for billing." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["name", "pricePaise", "category", "available", "createdAt", "updatedAt"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Immutable completed restaurant bill and payment record.",
+      "type": "object",
+      "properties": {
+        "billNumber": { "type": "integer", "description": "Sequential bill number." },
+        "billCode": { "type": "string", "description": "Formatted bill code such as BILL-0001." },
+        "dateKey": { "type": "string", "description": "Local sale date key in yyyy-MM-dd format." },
+        "monthKey": { "type": "string", "description": "Local sale month key in yyyy-MM format." },
+        "displayTime": { "type": "string", "description": "Formatted local time string shown on receipts." },
+        "items": { "type": "array", "description": "Bounded list (1-100) of billed line items." },
+        "itemCount": { "type": "integer", "description": "Total quantity of all items in the bill." },
+        "subtotalPaise": { "type": "integer", "description": "Subtotal amount in Indian paise." },
+        "grandTotalPaise": { "type": "integer", "description": "Final grand total in Indian paise." },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI"], "description": "Payment mode used to settle the bill." },
+        "paymentStatus": { "type": "string", "enum": ["PAID"], "description": "Settlement status of the bill." },
+        "cashReceivedPaise": { "type": "integer", "description": "Cash handed by customer in paise (0 for UPI)." },
+        "balanceReturnedPaise": { "type": "integer", "description": "Change returned to customer in paise (0 for UPI)." },
+        "upiReference": { "type": "string", "description": "Optional GPay/UPI reference note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "billNumber",
+        "billCode",
+        "dateKey",
+        "monthKey",
+        "displayTime",
+        "items",
+        "itemCount",
+        "subtotalPaise",
+        "grandTotalPaise",
+        "paymentMethod",
+        "paymentStatus",
+        "cashReceivedPaise",
+        "balanceReturnedPaise",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShopLicense": {
+      "title": "Shop License",
+      "description": "Per-shop activation record locked to a single device ID hash for anti-piracy and Admin management.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the shop owner." },
+        "email": { "type": "string", "description": "Verified Google account email of the shop owner." },
+        "displayName": { "type": "string", "description": "Google profile display name." },
+        "shopName": { "type": "string", "description": "Registered restaurant/shop name (1-80 chars)." },
+        "phone": { "type": "string", "description": "Shop contact phone number (0-20 chars)." },
+        "deviceIdHash": { "type": "string", "description": "64-char SHA-256 hash of ANDROID_ID, or empty string when reset by admin." },
+        "deviceLabel": { "type": "string", "description": "Human-readable phone model label (e.g. Samsung SM-A145F)." },
+        "plan": { "type": "string", "enum": ["TRIAL", "OFFLINE", "SUBSCRIPTION"], "description": "Shop license edition controlled by admin." },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "EXPIRED"], "description": "Activation status controlled by admin." },
+        "trialEndsAtMillis": { "type": "integer", "description": "Epoch milliseconds when the 7-day trial expires." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on activation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "ownerUid",
+        "email",
+        "displayName",
+        "shopName",
+        "phone",
+        "deviceIdHash",
+        "deviceLabel",
+        "plan",
+        "status",
+        "trialEndsAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/shops/{userId}": {
+      "schema": { "$ref": "ShopLicense" },
+      "description": "Shop license & single-device lock registry managed by Admin and read by the owning shop."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "RestaurantSettings" },
+      "description": "Owner restaurant settings document (profile)."
+    },
+    "/users/{userId}/menuItems/{itemId}": {
+      "schema": { "$ref": "MenuItem" },
+      "description": "Owner-managed food menu items."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "Bill" },
+      "description": "Owner-managed immutable completed bills and payment records."
+    }
+  }
+}
